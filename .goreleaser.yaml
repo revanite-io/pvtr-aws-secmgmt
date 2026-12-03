@@ -63,6 +63,8 @@ changelog:
   disable: true
 
 release:
+  # The shared release workflow creates the release and uploads the assets.
+  disable: true
   mode: keep-existing
 
 universal_binaries:
