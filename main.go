@@ -3,6 +3,7 @@ package main
 import (
 	"embed"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -38,10 +39,47 @@ var (
 )
 
 func main() {
-	if VersionPostfix != "" {
-		Version = fmt.Sprintf("%s-%s", Version, VersionPostfix)
+	Version = fullVersion(Version, VersionPostfix)
+
+	if err := run(os.Args[1:]); err != nil {
+		os.Exit(shared.InternalError)
+	}
+}
+
+// run builds the orchestrator and plugin command, then executes the command
+// with args. It holds everything main does except exiting, so tests can call
+// it. It prints orchestrator errors itself; cobra already prints command errors.
+func run(args []string) error {
+	orchestrator, err := newOrchestrator(dataDir, files)
+	if err != nil {
+		fmt.Printf("Error building orchestrator: %v\n", err)
+		return err
 	}
 
+	runCmd := command.NewPluginCommands(
+		PluginName,
+		Version,
+		GitCommitHash,
+		BuiltAt,
+		orchestrator,
+	)
+	runCmd.SetArgs(args)
+
+	return runCmd.Execute()
+}
+
+// fullVersion appends the postfix to the version, if there is one.
+func fullVersion(version, postfix string) string {
+	if postfix == "" {
+		return version
+	}
+	return fmt.Sprintf("%s-%s", version, postfix)
+}
+
+// newOrchestrator wires the loader, target builder, reference catalogs and
+// evaluation suites. It takes the catalog location so tests can point it at a
+// directory that does not exist.
+func newOrchestrator(catalogDir string, catalogFS fs.FS) (*pluginkit.EvaluationOrchestrator, error) {
 	orchestrator := &pluginkit.EvaluationOrchestrator{
 		PluginName:    PluginName,
 		PluginVersion: Version,
@@ -53,15 +91,10 @@ func main() {
 	}
 	orchestrator.AddLoader(data.Loader)
 
-	// Identifies what was evaluated in the log's target field, e.g. from
-	// c.Vars. Any field left empty falls back to the service name.
-	orchestrator.AddTargetBuilder(func(c *config.Config) gemara.Resource {
-		return gemara.Resource{}
-	})
+	orchestrator.AddTargetBuilder(buildTarget)
 
-	if err := orchestrator.AddReferenceCatalogs(dataDir, files); err != nil {
-		fmt.Printf("Error loading catalog: %v\n", err)
-		os.Exit(shared.InternalError)
+	if err := orchestrator.AddReferenceCatalogs(catalogDir, catalogFS); err != nil {
+		return nil, fmt.Errorf("loading catalog: %w", err)
 	}
 
 	orchestrator.AddRequiredVars(RequiredVars)
@@ -69,19 +102,14 @@ func main() {
 	// Typed registration: the SDK asserts the payload type once and keeps each
 	// step's function name in the results, so steps need no payload guard.
 	if err := pluginkit.AddEvaluationSuiteTyped(orchestrator, "CCC.SecMgmt.Controls", nil, evaluation_plans.Suite_CCC_SecMgmt_Controls); err != nil {
-		fmt.Printf("Error adding evaluation suite: %v\n", err)
-		os.Exit(shared.InternalError)
+		return nil, fmt.Errorf("adding evaluation suite: %w", err)
 	}
 
-	runCmd := command.NewPluginCommands(
-		PluginName,
-		Version,
-		GitCommitHash,
-		BuiltAt,
-		orchestrator,
-	)
+	return orchestrator, nil
+}
 
-	if err := runCmd.Execute(); err != nil {
-		os.Exit(shared.InternalError)
-	}
+// buildTarget identifies what was evaluated in the log's target field, e.g.
+// from c.Vars. Any field left empty falls back to the service name.
+func buildTarget(c *config.Config) gemara.Resource {
+	return gemara.Resource{}
 }
