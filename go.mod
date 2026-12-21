@@ -1,6 +1,6 @@
 module github.com/revanite-io/pvtr-aws-secmgmt
 
-go 1.27.3
+go 1.27.4
 
 require (
 	github.com/gemaraproj/go-gemara v0.11.0
